@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="シフト連動・就寝前ルーティンチェックPWA">
+  <title>就寝ルーティン</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <!-- アプリ更新検知バナー（Service Worker更新時に表示） -->
+  <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+    <span>新しいバージョンがあります</span>
+    <button id="btn-apply-update" type="button" class="btn-update">更新する</button>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- メインコンテンツ領域 -->
+  <main class="app-main">
+    <!-- ==================== ホーム画面 ==================== -->
+    <section id="view-home" class="view active" aria-label="ホーム">
+      <!-- 手動シフト切替バー -->
+      <div class="shift-switcher" role="group" aria-label="勤務形態の切替">
+        <button type="button" class="shift-pill" data-shift="early">早番</button>
+        <button type="button" class="shift-pill" data-shift="day">日勤</button>
+        <button type="button" class="shift-pill" data-shift="late">遅番</button>
+        <button type="button" class="shift-pill" data-shift="night">夜勤</button>
+        <button type="button" class="shift-pill" data-shift="off">休み</button>
+      </div>
+
+      <!-- ヘッダーカード：次の勤務・就寝目標・カウントダウン -->
+      <header class="hero-card">
+        <div class="hero-top">
+          <div class="shift-meta">
+            <span id="shift-badge" class="shift-badge">--</span>
+            <span id="shift-source" class="shift-source">手動設定</span>
+          </div>
+          <button id="btn-sync" type="button" class="icon-btn" aria-label="カレンダーを再同期" title="カレンダー再同期">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+              <path d="M16 16h5v5"/>
+            </svg>
+          </button>
+        </div>
+
+        <p id="next-shift-label" class="next-shift-label">次の勤務を読み込み中…</p>
+
+        <div id="sleep-goal-area" class="sleep-goal-area">
+          <div class="goal-block">
+            <span class="goal-caption">就寝目標</span>
+            <span id="bedtime-display" class="bedtime-display">--:--</span>
+            <span id="bedtime-date" class="bedtime-date">--/--</span>
+          </div>
+          <div class="countdown-block">
+            <span class="goal-caption">あと</span>
+            <span id="countdown-display" class="countdown-display">--:--:--</span>
+            <span id="countdown-status" class="countdown-status">計算中</span>
+          </div>
+        </div>
+
+        <div id="off-day-area" class="off-day-area hidden">
+          <p class="off-day-title">今日はお休みです</p>
+          <p class="off-day-sub">ゆっくり休息をとってください。必要に応じて上のボタンから勤務を切り替えられます。</p>
+        </div>
+
+        <p id="sync-status" class="sync-status">カレンダー未連携</p>
+      </header>
+
+      <!-- チェックリストカード -->
+      <section class="checklist-section" aria-label="就寝前チェックリスト">
+        <div class="section-header">
+          <h2 class="section-title">就寝前チェック</h2>
+          <span id="progress-text" class="progress-text">0 / 0</span>
+        </div>
+
+        <div class="progress-track" aria-hidden="true">
+          <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+        </div>
+
+        <ul id="checklist" class="checklist"></ul>
+
+        <div id="checklist-empty" class="empty-state hidden">
+          <p>この勤務形態にはタスクが登録されていません。</p>
+          <button type="button" id="btn-go-settings" class="btn-secondary">設定でタスクを追加</button>
+        </div>
+
+        <div class="checklist-actions">
+          <button type="button" id="btn-reset-checks" class="btn-ghost">このサイクルのチェックをリセット</button>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== 設定画面 ==================== -->
+    <section id="view-settings" class="view" aria-label="設定">
+      <h1 class="settings-title">設定</h1>
+
+      <!-- 1. カレンダー連携（GAS） -->
+      <div class="card">
+        <h2 class="card-title">Googleカレンダー連携（GAS）</h2>
+        <label class="field">
+          <span class="field-label">GASウェブアプリURL</span>
+          <input id="input-gas-url" type="url" class="input" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+        </label>
+        <div class="row-actions">
+          <button id="btn-save-gas" type="button" class="btn-primary">保存</button>
+          <button id="btn-test-gas" type="button" class="btn-secondary">接続テスト</button>
+        </div>
+        <p id="gas-test-result" class="helper-text"></p>
+
+        <div class="divider"></div>
+        <p class="field-label">判定キーワード（カンマ区切り）</p>
+        <div id="keyword-editor-list" class="keyword-list"></div>
+      </div>
+
+      <!-- 2. 勤務時間・就寝時間の設定 -->
+      <div class="card">
+        <h2 class="card-title">勤務時間・就寝目標ルール</h2>
+        <label class="field">
+          <span class="field-label">勤務開始の何時間前に就寝するか</span>
+          <div class="inline-unit">
+            <input id="input-sleep-hours" type="number" class="input" min="1" max="16" step="0.5">
+            <span>時間前</span>
+          </div>
+        </label>
+
+        <div class="divider"></div>
+        <p class="field-label">各勤務の時刻</p>
+        <div id="shift-time-editor" class="shift-time-editor"></div>
+      </div>
+
+      <!-- 3. タスク管理 -->
+      <div class="card">
+        <h2 class="card-title">就寝前タスクの編集</h2>
+        <div id="task-shift-tabs" class="shift-tabs" role="tablist" aria-label="編集する勤務形態">
+          <button type="button" role="tab" class="tab-pill active" data-edit-shift="early">早番</button>
+          <button type="button" role="tab" class="tab-pill" data-edit-shift="day">日勤</button>
+          <button type="button" role="tab" class="tab-pill" data-edit-shift="late">遅番</button>
+          <button type="button" role="tab" class="tab-pill" data-edit-shift="night">夜勤</button>
+        </div>
+
+        <ul id="task-editor-list" class="task-editor-list"></ul>
+
+        <div class="task-add-box">
+          <h3 class="sub-title">タスクを追加</h3>
+          <label class="field">
+            <span class="field-label">タスク名</span>
+            <input id="input-new-task-title" type="text" class="input" placeholder="例：歯磨き、スマホを置く">
+          </label>
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">時刻の指定方法</span>
+              <select id="select-new-task-mode" class="input">
+                <option value="relative">就寝の何分前</option>
+                <option value="fixed">固定時刻 (HH:MM)</option>
+              </select>
+            </label>
+            <label id="wrap-new-task-minutes" class="field">
+              <span class="field-label">就寝前の分数</span>
+              <input id="input-new-task-minutes" type="number" class="input" min="0" max="480" value="60">
+            </label>
+            <label id="wrap-new-task-time" class="field hidden">
+              <span class="field-label">固定時刻</span>
+              <input id="input-new-task-time" type="time" class="input" value="22:30">
+            </label>
+          </div>
+          <div class="row-actions">
+            <button id="btn-add-task" type="button" class="btn-primary">選択中の勤務に追加</button>
+            <button id="btn-add-task-all" type="button" class="btn-secondary">全勤務形態に一括追加</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. データ保護（エクスポート / インポート / リセット） -->
+      <div class="card">
+        <h2 class="card-title">データ管理・バックアップ</h2>
+        <p class="helper-text">設定・カスタムタスク・チェック履歴は端末の localStorage に保存されます。</p>
+        <div class="row-actions wrap">
+          <button id="btn-export-json" type="button" class="btn-secondary">JSONエクスポート</button>
+          <label class="btn-secondary file-label">
+            JSONインポート
+            <input id="input-import-json" type="file" accept="application/json,.json" hidden>
+          </label>
+          <button id="btn-reset-all" type="button" class="btn-danger">初期値にリセット</button>
+        </div>
+      </div>
+
+      <p class="version-info">バージョン: <span id="app-version">v1.0.0</span></p>
+    </section>
+  </main>
+
+  <!-- 下部タブバー（片手操作向け） -->
+  <nav class="tab-bar" aria-label="メインナビゲーション">
+    <button type="button" class="nav-btn active" data-view="home" aria-current="page">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 11l3 3L22 4"/>
+        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+      </svg>
+      <span>ホーム</span>
+    </button>
+    <button type="button" class="nav-btn" data-view="settings">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+      <span>設定</span>
+    </button>
+  </nav>
+
+  <script src="./app.js"></script>
+</body>
+</html>
